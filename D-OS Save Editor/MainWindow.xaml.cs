@@ -219,7 +219,7 @@ namespace D_OS_Save_Editor
 
             if (SavegameListBox.SelectedItem == null) return;
 
-            var unpackDir = GetTempPath() + "DOSSE" + DirectorySeparatorChar + "unpackaged";
+            var unpackDir = Combine(GetTempPath(), "DOSSE", "unpackaged", Guid.NewGuid().ToString("N"));
             var saveGameName = ((TextBlock)SavegameListBox.SelectedItem).Uid;
 
             // check backup
@@ -302,20 +302,27 @@ namespace D_OS_Save_Editor
                 }
             }
 
-            var unpackTask = await UnpackSaveAsync(savegame, progress);
-            progressIndicator.Close();
-            if (!unpackTask) return;
-
-            SaveEditor se;
             try
             {
-                se = new SaveEditor(savegame) { Owner = Application.Current.MainWindow };
+                var unpackTask = await UnpackSaveAsync(savegame, progress);
+                progressIndicator.Close();
+                if (!unpackTask) return;
+
+                SaveEditor se;
+                try
+                {
+                    se = new SaveEditor(savegame) { Owner = Application.Current.MainWindow };
+                }
+                catch
+                {
+                    return;
+                }
+                se.ShowDialog();
             }
-            catch
+            finally
             {
-                return;
+                savegame.CleanupUnpackDirectory();
             }
-            se.ShowDialog();
         }
 
         /// <summary>
@@ -493,7 +500,7 @@ namespace D_OS_Save_Editor
             }
 
             var savegameTemp = new Savegame(saveGameNameWithoutExt + ".lsv",
-                GetTempPath() + "DOSSE" + DirectorySeparatorChar + "temp", 
+                Combine(GetTempPath(), "DOSSE", "temp", Guid.NewGuid().ToString("N")),
                 (Game)GameEditionTextBlock.Tag);
             if (_getMetaBackgroundWorker == null)
             {

@@ -79,6 +79,48 @@ namespace D_OS_Save_Editor
 
         }
 
+        private string GetSafeUnpackDirectoryPath()
+        {
+            if (string.IsNullOrWhiteSpace(UnpackDirectory))
+                throw new InvalidOperationException("The unpack directory is not set.");
+
+            var fullPath = Path.GetFullPath(UnpackDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var pathRoot = Path.GetPathRoot(fullPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var tempPath = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var dossePath = Path.GetFullPath(Path.Combine(tempPath, "DOSSE")).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            if (string.Equals(fullPath, pathRoot, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(fullPath, tempPath, StringComparison.OrdinalIgnoreCase)
+                || !fullPath.StartsWith(dossePath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The unpack directory must be a child of the DOSSE temp directory.");
+
+            return fullPath;
+        }
+
+        private void ResetUnpackDirectory()
+        {
+            var unpackDirectory = GetSafeUnpackDirectoryPath();
+            if (Directory.Exists(unpackDirectory))
+                Directory.Delete(unpackDirectory, true);
+            Directory.CreateDirectory(unpackDirectory);
+        }
+
+        public void CleanupUnpackDirectory()
+        {
+            var unpackDirectory = GetSafeUnpackDirectoryPath();
+            try
+            {
+                if (Directory.Exists(unpackDirectory))
+                    Directory.Delete(unpackDirectory, true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
         /// <summary>
         /// unpack savegame to UnpackDirectory (lsv->lsx)
         /// </summary>
@@ -87,19 +129,25 @@ namespace D_OS_Save_Editor
             // update progress
             progress.Report("Unpacking savegame.");
             await Task.Delay(1);
-            // unpackage
-            var packager = new Packager();
-            packager.UncompressPackage(SavegameFullFile, UnpackDirectory);
-            // update progress
-            progress.Report("Uncompressing package.");
-            await Task.Delay(1);
-            var outputVersion = GameVersion == Game.DivinityOriginalSin2
-                ? FileVersion.VerExtendedNodes
-                : FileVersion.VerChunkedCompress;
-            // uncompress and save global.lsf
-            ResourceUtils.SaveResource(
-                ResourceUtils.LoadResource(UnpackDirectory + Path.DirectorySeparatorChar + "globals.lsf"),
-                UnpackDirectory + Path.DirectorySeparatorChar + "globals.lsx", ResourceFormat.LSX, outputVersion);
+            try
+            {
+                ResetUnpackDirectory();
+                var packager = new Packager();
+                packager.UncompressPackage(SavegameFullFile, UnpackDirectory);
+                progress.Report("Uncompressing package.");
+                await Task.Delay(1);
+                var outputVersion = GameVersion == Game.DivinityOriginalSin2
+                    ? FileVersion.VerExtendedNodes
+                    : FileVersion.VerChunkedCompress;
+                ResourceUtils.SaveResource(
+                    ResourceUtils.LoadResource(UnpackDirectory + Path.DirectorySeparatorChar + "globals.lsf"),
+                    UnpackDirectory + Path.DirectorySeparatorChar + "globals.lsx", ResourceFormat.LSX, outputVersion);
+            }
+            catch
+            {
+                CleanupUnpackDirectory();
+                throw;
+            }
         }
 
         /// <summary>
@@ -139,30 +187,37 @@ namespace D_OS_Save_Editor
         public void GetMetaBackgroundWorker(object sender, DoWorkEventArgs e)
         {
             var worker = sender as BackgroundWorker;
-            
-            // unpackage
-            var packager = new Packager();
-            packager.UncompressPackage(SavegameFullFile, UnpackDirectory);
-            if (worker?.CancellationPending == true)
+            try
             {
-                e.Cancel = true;
-                return;
+                ResetUnpackDirectory();
+                // unpackage
+                var packager = new Packager();
+                packager.UncompressPackage(SavegameFullFile, UnpackDirectory);
+                if (worker?.CancellationPending == true)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                var outputVersion = GameVersion == Game.DivinityOriginalSin2
+                    ? FileVersion.VerExtendedNodes
+                    : FileVersion.VerChunkedCompress;
+                // uncompress and save meta.lsf
+                ResourceUtils.SaveResource(
+                    ResourceUtils.LoadResource(UnpackDirectory + Path.DirectorySeparatorChar + "meta.lsf"),
+                    UnpackDirectory + Path.DirectorySeparatorChar + "meta.lsx", ResourceFormat.LSX, outputVersion);
+                if (worker?.CancellationPending == true)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                var metaDoc = new XmlDocument();
+                metaDoc.Load(UnpackDirectory + Path.DirectorySeparatorChar + "meta.lsx");
+                e.Result = LsxParser.ParseMeta(metaDoc);
             }
-            var outputVersion = GameVersion == Game.DivinityOriginalSin2
-                ? FileVersion.VerExtendedNodes
-                : FileVersion.VerChunkedCompress;
-            // uncompress and save meta.lsf
-            ResourceUtils.SaveResource(
-                ResourceUtils.LoadResource(UnpackDirectory + Path.DirectorySeparatorChar + "meta.lsf"),
-                UnpackDirectory + Path.DirectorySeparatorChar + "meta.lsx", ResourceFormat.LSX, outputVersion);
-            if (worker?.CancellationPending == true)
+            finally
             {
-                e.Cancel = true;
-                return;
+                CleanupUnpackDirectory();
             }
-            var metaDoc = new XmlDocument();
-            metaDoc.Load(UnpackDirectory + Path.DirectorySeparatorChar + "meta.lsx");
-            e.Result = LsxParser.ParseMeta(metaDoc);
         }
 
         #region dump methods
